@@ -23,3 +23,4 @@ databases:
   - name: lmao-db
     plan: free # Render deletes free databases after 30 days: upgrade, or point DATABASE_URL elsewhere
     region: frankfurt
+    ipAllowList: [] # only the game server, over Render's private network
