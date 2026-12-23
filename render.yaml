@@ -1,0 +1,25 @@
+# Render Blueprint: the game server (which also serves the client) and its database.
+services:
+  - type: web
+    name: lmao
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    domains:
+      - lol.elabbas.tech
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: MAX_MATCHES # what a tenth of a CPU can run smoothly; raise on a paid plan
+        value: "4"
+      - key: DATABASE_URL
+        fromDatabase: { name: lmao-db, property: connectionString }
+databases:
+  - name: lmao-db
+    plan: free # Render deletes free databases after 30 days: upgrade, or point DATABASE_URL elsewhere
+    region: frankfurt
