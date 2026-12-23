@@ -1,5 +1,5 @@
 import { ECONOMY, FOUNTAIN, respawnSeconds, TICK } from '../config';
-import { ITEMS, quote } from '../items';
+import { ITEMS, limited, quote } from '../items';
 import { enemyOf, fountain, spawnPoint, type Team } from '../map';
 import { dist } from '../math';
 import type { Sim } from './sim';
@@ -43,7 +43,7 @@ export function buyItem(c: Champion, id: string) {
   const item = Object.hasOwn(ITEMS, id) ? ITEMS[id] : undefined;
   if (!item || !canShop(c)) return false;
   const { price, slots } = quote(item, c.items);
-  if (c.gold < price) return false;
+  if (c.gold < price || limited(item, c.items, slots)) return false;
   const free = slots[0] ?? c.items.indexOf(null);
   if (free < 0) return false;
   for (const s of slots) c.items[s] = null;
@@ -62,11 +62,14 @@ export function sellItem(c: Champion, slot: number) {
 }
 
 export function drinkItem(sim: Sim, c: Champion, slot: number) {
-  const heal = ITEMS[c.items[slot] ?? '']?.heal;
-  if (!heal || c.dead || c.buff('broth')) return;
+  const id = c.items[slot], drink = ITEMS[id ?? '']?.drink;
+  if (!id || !drink || c.dead || c.buff(id)) return;
   c.items[slot] = null;
-  const ticks = heal.seconds * 2;
-  sim.buff(c, c, { id: 'broth', duration: heal.seconds, every: 0.5, onTick: () => { c.hp = Math.min(c.stats.maxHp, c.hp + heal.amount / ticks); } });
+  const ticks = drink.seconds * 2;
+  sim.buff(c, c, { id, duration: drink.seconds, every: 0.5, onTick: () => {
+    c.hp = Math.min(c.stats.maxHp, c.hp + (drink.health ?? 0) / ticks);
+    c.mana = Math.min(c.stats.maxMana, c.mana + (drink.mana ?? 0) / ticks);
+  } });
 }
 
 // ---------------------------------------------------------------- rewards

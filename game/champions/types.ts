@@ -6,7 +6,8 @@ import type { Stats } from '../stats';
  * How to add a champion:
  *   1. Copy an existing file in this folder and change what you like.
  *   2. Add it to the list in `index.ts`.
- *   3. Give it a look in `client/render/models/champions.ts` and icons in `client/ui/icons.ts`.
+ *   3. Rig a model (`scripts/art/cast.ts`), then describe how it moves in `client/render/looks.ts`.
+ *   4. Give its abilities icons in `scripts/art/icons.ts`.
  * Tooltips, range indicators, bots, networking and the shop all work from the definition itself.
  */
 export interface ChampionDef {

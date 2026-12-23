@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHAMPION_LIST } from '../game/champions';
-import { ITEMS } from '../game/items';
+import { ITEM_LIST, ITEMS, quote } from '../game/items';
 import type { CastSlot } from '../game/protocol';
 import { createMatch, place, run } from './helpers';
 
@@ -41,7 +41,7 @@ test('every ability of every champion casts and spends its cost', () => {
     assert.ok(me.readyAt[slot] > 0, `${def.name} slot ${slot} did not cast`);
     if (slot < 4) assert.ok(me.mana < start.mana + 10, `${def.name} slot ${slot} was free`);
     const ability = [...def.abilities][slot];
-    if (ability && ['damage', 'burst'].includes(ability.ai) && ability.name !== 'Lamp Oil') assert.ok(foe.hp < start.hp, `${def.name}: ${ability.name} did nothing`);
+    if (ability && ['damage', 'burst'].includes(ability.ai) && ability.name !== 'Pitch Pot') assert.ok(foe.hp < start.hp, `${def.name}: ${ability.name} did nothing`);
   }
 });
 
@@ -52,7 +52,7 @@ test('descriptions only mention values that exist', () => {
   }
 });
 
-test('a flare sets oil alight', () => {
+test('a firebolt sets pitch alight', () => {
   const match = createMatch(['wick', 0], ['odrun', 1]);
   const me = place(match, 0, 5000, 2200); place(match, 1, 5400, 2200);
   me.ranks = [1, 1, 0, 0];
@@ -67,14 +67,14 @@ test('a flare sets oil alight', () => {
 test('buying a finished item credits owned parts and needs the fountain', () => {
   const match = createMatch(['sefa', 0], ['odrun', 1]), [me] = match.players;
   me.gold = 5000;
-  match.command(me, { t: 'buy', item: 'candle' }); match.command(me, { t: 'buy', item: 'candle' });
-  match.command(me, { t: 'buy', item: 'lens' });
-  assert.equal(me.gold, 5000 - ITEMS.lens.cost);
-  assert.deepEqual(me.items.filter(Boolean), ['lens']);
+  match.command(me, { t: 'buy', item: 'tome' }); match.command(me, { t: 'buy', item: 'wand' });
+  match.command(me, { t: 'buy', item: 'voidstaff' });
+  assert.equal(me.gold, 5000 - ITEMS.voidstaff.cost);
+  assert.deepEqual(me.items.filter(Boolean), ['voidstaff']);
   place(match, 0, 5000, 2200);
   match.command(me, { t: 'buy', item: 'boots' });
   match.command(me, { t: 'buy', item: '__proto__' });
-  assert.deepEqual(me.items.filter(Boolean), ['lens']);
+  assert.deepEqual(me.items.filter(Boolean), ['voidstaff']);
 });
 
 test('towers cannot be hurt out of order', () => {
@@ -84,4 +84,26 @@ test('towers cannot be hurt out of order', () => {
   assert.ok(!inner.dead && !beacon.dead);
   for (const s of [outer, inner, beacon]) sim.damage(match.players[0], s, 99999, 'true');
   assert.equal(sim.winner, 0);
+});
+
+test('every recipe adds up and nested parts are credited', () => {
+  for (const item of ITEM_LIST) {
+    const parts = (item.from ?? []).reduce((sum, id) => sum + ITEMS[id].cost, 0);
+    assert.ok(parts <= item.cost, `${item.name} costs less than its parts`);
+  }
+  // Voidwood Staff <- Void Cluster <- Worn Tome: owning just the tome must still lower the price.
+  assert.equal(quote(ITEMS.voidstaff, ['tome']).price, ITEMS.voidstaff.cost - ITEMS.tome.cost);
+});
+
+test('item effects run, stay unique, and limited items cannot be doubled', () => {
+  const match = createMatch(['wick', 0], ['odrun', 1]), [me, foe] = match.players;
+  me.gold = 9999; foe.gold = 9999;
+  match.command(me, { t: 'buy', item: 'boots' }); match.command(me, { t: 'buy', item: 'boots' });
+  assert.equal(me.items.filter((id) => id === 'boots').length, 1);
+  match.command(foe, { t: 'buy', item: 'thornwall' });
+  match.command(me, { t: 'buy', item: 'huntersBow' }); match.command(me, { t: 'buy', item: 'huntersBow' });
+  assert.equal(me.effects.length, 1);
+  const before = me.hp;
+  match.sim.damage(me, foe, 50, 'physical', { attack: true });
+  assert.ok(me.hp < before, 'thorns should hurt the attacker');
 });

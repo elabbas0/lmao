@@ -154,7 +154,7 @@ export class Sim {
 
   heal(source: Unit, target: Unit, amount: number) {
     if (target.dead) return;
-    const healed = Math.min(amount, target.stats.maxHp - target.hp);
+    const healed = Math.min(amount * (1 + target.stats.vitality), target.stats.maxHp - target.hp);
     if (healed <= 0) return;
     target.hp += healed;
     if (healed >= 5) this.emit({ k: 'damage', id: target.id, amount: healed, type: 'heal' }, { only: [source, target] });

@@ -1,69 +1,66 @@
 import * as THREE from 'three';
 import type { AbilityDef } from '../../game/champions/types';
-import { SCALE } from './terrain';
+import { SCALE } from './materials';
 
-const flat = (color: number, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false });
+const MODES = { ring: 0, line: 1, circle: 2, cone: 3, click: 4 } as const;
+/** Ground markings share a shader so they all have the same soft, bright-edged look. */
+function marking(mode: keyof typeof MODES, color: number) {
+  return new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false, uniforms: { uColor: { value: new THREE.Color(color) }, uMode: { value: MODES[mode] }, uSize: { value: new THREE.Vector2(1, 1) }, uT: { value: 0 } },
+    vertexShader: 'varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 uColor; uniform float uMode, uT; uniform vec2 uSize; varying vec2 vP;
+      void main() {
+        float d = length(vP), a = 0.0, px = 1.0 / uSize.x;
+        if (uMode < 0.5) a = smoothstep(0.035 * px * 2.0, 0.0, abs(d - 1.0 + 0.04 * px)) * 0.85 + smoothstep(1.0 - 0.6 * px, 1.0, d) * step(d, 1.0) * 0.22;
+        else if (uMode < 1.5) {
+          vec2 edge = (1.0 - abs(vP)) * uSize; float along = vP.x * 0.5 + 0.5;
+          float head = smoothstep(0.0, 0.05, uSize.x * (1.0 - vP.x) - abs(vP.y) * uSize.y * 0.9);
+          a = (0.16 + 0.22 * along + smoothstep(0.09, 0.0, edge.y) * 0.65) * smoothstep(0.0, 0.25, along) * head;
+        }
+        else if (uMode < 2.5) a = (smoothstep(0.07 * px, 0.0, abs(d - 1.0 + 0.05 * px)) * 0.95 + 0.12 + 0.18 * d * d) * step(d, 1.0);
+        else if (uMode < 3.5) { float g = abs(atan(vP.y, vP.x)); a = (0.14 + 0.2 * d + smoothstep(0.05, 0.0, abs(g - 0.6) * d) * 0.6 + smoothstep(0.03, 0.0, abs(d - 0.98)) * 0.6) * step(g, 0.62) * step(d, 1.0) * smoothstep(0.05, 0.25, d); }
+        else { float g = atan(vP.y, vP.x), r = 1.0 - uT * 0.75, tips = smoothstep(0.4, 0.0, abs(fract(g * 0.63662 + 0.5) - 0.5)); a = (smoothstep(0.1, 0.0, abs(d - r)) * 0.55 + tips * smoothstep(0.35, 0.0, abs(d - r - 0.05))) * (1.0 - uT) * step(d, 1.0); }
+        gl_FragColor = vec4(uColor, min(1.0, a));
+        #include <colorspace_fragment>
+      }`,
+  }));
+}
 
-/** Everything drawn on the ground for the player's own benefit: range, aim, clicks and selection rings. */
+/** Everything drawn on the ground for the player's own benefit: range, aim and clicks. */
 export class Aim {
   readonly group = new THREE.Group();
-  private range = new THREE.Mesh(new THREE.RingGeometry(0.992, 1, 96).rotateX(-Math.PI / 2), flat(0xf4ecd6, 0.6));
-  private line = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0.5, 0, 0), flat(0xf4ecd6, 0.22));
-  private circle = new THREE.Mesh(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), flat(0xf4ecd6, 0.24));
-  private cone = new THREE.Mesh(new THREE.CircleGeometry(1, 24, -0.6, 1.2).rotateX(-Math.PI / 2), flat(0xf4ecd6, 0.26));
-  private click = new THREE.Mesh(new THREE.RingGeometry(0.7, 1, 32).rotateX(-Math.PI / 2), flat(0x9ff0c0, 0.9));
-  private hover = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 40).rotateX(-Math.PI / 2), flat(0xff5a3c, 0.85));
+  private range = marking('ring', 0x9fd4ff); private line = marking('line', 0x9fd4ff); private circle = marking('circle', 0x9fd4ff); private cone = marking('cone', 0x9fd4ff); private click = marking('click', 0x7dff9a);
   private clickAge = 1;
 
-  constructor() {
-    for (const m of [this.range, this.line, this.circle, this.cone, this.click, this.hover]) { m.visible = false; m.renderOrder = 3; m.position.y = 0.06; this.group.add(m); }
+  constructor() { for (const m of [this.range, this.line, this.circle, this.cone, this.click]) { m.visible = false; m.renderOrder = 3; m.position.y = 0.06; this.group.add(m); } }
+
+  private put(mesh: Aim['range'], x: number, y: number, w: number, h = w, turn = 0) {
+    mesh.visible = true;
+    mesh.position.set(x * SCALE, 0.06, y * SCALE); mesh.scale.set(w * SCALE, 1, h * SCALE); mesh.rotation.y = turn;
+    mesh.material.uniforms.uSize.value.set(w * SCALE, h * SCALE);
   }
 
-  showClick(x: number, y: number, attack: boolean) {
-    this.clickAge = 0;
-    this.click.position.set(x * SCALE, 0.06, y * SCALE);
-    this.click.material.color.set(attack ? 0xff5a3c : 0x9ff0c0);
-  }
-
-  showHover(at: { x: number; y: number; radius: number } | null, enemy: boolean) {
-    this.hover.visible = !!at;
-    if (!at) return;
-    this.hover.position.set(at.x * SCALE, 0.06, at.y * SCALE);
-    this.hover.scale.setScalar(at.radius * SCALE * 1.25);
-    this.hover.material.color.set(enemy ? 0xff5a3c : 0x9ff0c0);
-  }
-
-  showRange(from: { x: number; y: number }, range: number) {
-    this.range.visible = true;
-    this.range.position.set(from.x * SCALE, 0.06, from.y * SCALE);
-    this.range.scale.setScalar(range * SCALE);
-  }
+  showClick(x: number, y: number, attack: boolean) { this.clickAge = 0; this.put(this.click, x, y, 58); this.click.material.uniforms.uColor.value.set(attack ? 0xff5a3c : 0x7dff9a); }
+  showRange(from: { x: number; y: number }, range: number) { this.put(this.range, from.x, from.y, range); }
 
   showAbility(def: AbilityDef, from: { x: number; y: number }, to: { x: number; y: number }) {
     this.hideAbility();
-    const dx = to.x - from.x, dy = to.y - from.y, d = Math.hypot(dx, dy) || 1, angle = -Math.atan2(dy, dx);
-    if (def.range && def.range < 3000) this.showRange(from, def.range);
-    if (def.targeting === 'direction') {
-      const isCone = (def.size ?? 0) > 200;
-      const shape = isCone ? this.cone : this.line;
-      shape.visible = true;
-      shape.position.set(from.x * SCALE, 0.06, from.y * SCALE);
-      shape.rotation.y = angle;
-      shape.scale.set(Math.min(def.range, 3000) * SCALE, 1, (isCone ? def.range : (def.size ?? 60) * 2) * SCALE);
+    const dx = to.x - from.x, dy = to.y - from.y, d = Math.hypot(dx, dy) || 1, turn = -Math.atan2(dy, dx), { range, size = 60, targeting } = def;
+    if (range && range < 3000) this.showRange(from, range);
+    if (targeting === 'direction') {
+      if (size > 200) this.put(this.cone, from.x, from.y, range, range, turn);
+      else { const half = Math.min(range, 3000) / 2; this.put(this.line, from.x + (dx / d) * half, from.y + (dy / d) * half, half, size, turn); }
     }
-    if ((def.targeting === 'point' || def.targeting === 'self') && (def.size || def.targeting === 'point')) {
-      const reach = def.targeting === 'self' ? 0 : Math.min(d, def.range);
-      this.circle.visible = true;
-      this.circle.position.set((from.x + (dx / d) * reach) * SCALE, 0.06, (from.y + (dy / d) * reach) * SCALE);
-      this.circle.scale.setScalar((def.size ?? 60) * SCALE);
+    if (targeting === 'point' || (targeting === 'self' && def.size)) {
+      const reach = targeting === 'self' ? 0 : Math.min(d, range);
+      this.put(this.circle, from.x + (dx / d) * reach, from.y + (dy / d) * reach, size);
     }
   }
   hideAbility() { this.range.visible = this.line.visible = this.circle.visible = this.cone.visible = false; }
 
   update(dt: number) {
     this.clickAge += dt;
-    const t = this.clickAge / 0.35;
-    this.click.visible = t < 1;
-    if (t < 1) { this.click.scale.setScalar(0.45 * (1 - t) + 0.08); this.click.material.opacity = 1 - t * 0.5; }
+    this.click.visible = this.clickAge < 0.4;
+    this.click.material.uniforms.uT.value = Math.min(1, this.clickAge / 0.4);
   }
 }

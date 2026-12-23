@@ -1,5 +1,5 @@
 import type { AbilityDef } from '../champions/types';
-import { ITEMS, quote } from '../items';
+import { ITEMS, quote, type ItemDef } from '../items';
 import { enemyOf, fountain, MAP, TIDE } from '../map';
 import { dist, towards, type Vec } from '../math';
 import { giveAttackOrder, giveMoveOrder } from '../sim/actions';
@@ -179,16 +179,33 @@ function spendPoint(me: Champion) {
   if (slot !== undefined) levelAbility(me, slot as AbilitySlot);
 }
 
+/** Work towards the next item on the build list, picking up its parts as gold allows. */
 function shop(me: Champion) {
-  const plan = me.def.build;
-  // Walk the build list, skipping components already folded into a finished item.
-  const done = me.memo.built ?? 0;
+  const plan = me.def.build, done = me.memo.built ?? 0;
   if (done >= plan.length) return;
-  const item = ITEMS[plan[done]];
-  if (!me.items.includes(null) && !quote(item, me.items).slots.length) {
-    const scrap = me.items.findIndex((id) => id && !ITEMS[id].from);
-    if (scrap < 0) { me.memo.built = plan.length; return; }
-    if (me.gold >= item.cost) sellItem(me, scrap);
+  const goal = ITEMS[plan[done]];
+  for (let guard = 0; guard < 6; guard++) {
+    const next = affordable(goal, me);
+    if (!next) break;
+    if (!me.items.includes(null) && !quote(next, me.items).slots.length) {
+      const scrap = me.items.findIndex((id) => id && ['consumable', 'starter'].includes(ITEMS[id].tier));
+      if (scrap < 0) break;
+      sellItem(me, scrap);
+    }
+    if (!buyItem(me, next.id)) break;
+    if (next === goal) { me.memo.built = done + 1; return; }
   }
-  if (buyItem(me, item.id)) me.memo.built = done + 1;
+}
+
+/** The item itself if we can pay for it, otherwise the first missing part we can. */
+function affordable(item: ItemDef, me: Champion): ItemDef | null {
+  if (quote(item, me.items).price <= me.gold) return item;
+  const spare = [...me.items];
+  for (const id of item.from ?? []) {
+    const have = spare.indexOf(id);
+    if (have >= 0) { spare[have] = null; continue; }
+    const part = affordable(ITEMS[id], me);
+    if (part) return part;
+  }
+  return null;
 }

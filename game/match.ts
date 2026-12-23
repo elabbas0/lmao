@@ -12,7 +12,7 @@ import { Champion } from './sim/unit';
 
 export interface Seat { name: string; champion: string; team: Team; bot?: boolean }
 
-const BOT_NAMES = ['Barnacle', 'Mop', 'Old Salt', 'Turnip', 'Gull', 'Bilge', 'Pickle', 'Driftwood', 'Sprat', 'Kelp'];
+const BOT_NAMES = ['Bramble', 'Mop', 'Old Tom', 'Turnip', 'Soot', 'Hobnail', 'Pickle', 'Thistle', 'Crumb', 'Moth'];
 
 /** Fill empty seats with bots, preferring champions the team does not have yet. */
 export function fillWithBots(seats: Seat[], random = Math.random): Seat[] {

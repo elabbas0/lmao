@@ -69,7 +69,7 @@ export interface MissileSpawn {
   target?: number; dx?: number; dy?: number; left?: number;
 }
 export type MissileLook = 'bolt' | 'shard' | 'spear' | 'flare' | 'rocket' | 'wave' | 'stone' | 'note';
-export type FxKind = 'ring' | 'zone' | 'warn' | 'burst' | 'cone' | 'line' | 'heal' | 'slash' | 'blink' | 'blast';
+export type FxKind = 'ring' | 'zone' | 'warn' | 'burst' | 'cone' | 'line' | 'heal' | 'slash' | 'blink' | 'blast' | 'crystals' | 'roots';
 
 export type GameEvent =
   | { k: 'attack'; id: number; target: number; windup: number; crit?: boolean }
@@ -82,7 +82,7 @@ export type GameEvent =
   | { k: 'die'; id: number }
   | { k: 'levelUp'; id: number }
   | { k: 'kill'; killer: number; killerName: string; victim: number; victimName: string; victimTeam: Team; first?: boolean; streak?: number }
-  | { k: 'objective'; what: 'tower' | 'beacon' | 'bellwether'; team: Team }
+  | { k: 'objective'; what: 'tower' | 'beacon' | 'ogre'; team: Team }
   | { k: 'announce'; text: string }
   | { k: 'chat'; from: string; team: Team; text: string; all: boolean }
   | { k: 'ping'; x: number; y: number; from: string }

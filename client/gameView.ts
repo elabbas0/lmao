@@ -6,15 +6,14 @@ import type { AbilitySlot, CastSlot, GameEvent, ScoreRow, ServerMessage, Welcome
 import { play } from './audio/audio';
 import type { Connection } from './net/connection';
 import { Aim } from './render/aim';
-import { animate, type Pose } from './render/animate';
+import { Actor, createBallista, createHeart, createRubble, createTower } from './render/actor';
 import { Effects } from './render/effects';
 import { Fog } from './render/fog';
-import { createChampionModel } from './render/models/champions';
-import type { Model } from './render/models/kit';
-import { createUnitModel, TEAM_LIGHT } from './render/models/units';
-import { Overlay } from './render/overlay';
-import type { Stage } from './render/stage';
-import { animatedUniforms, createTerrain, SCALE } from './render/terrain';
+import { CHAMPION_LOOKS, TEAM_LIGHT, UNIT_LOOKS } from './render/looks';
+import { SCALE, shared } from './render/materials';
+import { barHeight, Overlay } from './render/overlay';
+import type { Portraits, Stage } from './render/stage';
+import { heightAt, sharedTerrain } from './render/terrain';
 import { saveSettings, settings } from './settings';
 import { h } from './ui/dom';
 import { CAST_KEYS, Hud } from './ui/hud';
@@ -23,10 +22,20 @@ import { Shop } from './ui/shop';
 import { World, type Entity } from './world';
 
 export interface MatchResult { winner: Team; team: Team; you: number; score: ScoreRow[]; seconds: number }
-interface Actor { model: Model; pose: Pose; ring?: THREE.Mesh }
+/** Something on the field: a character or a building, drawn one way or another. */
+interface Body { root: THREE.Object3D; update(e: Entity, time: number, dt: number): void; actor?: Actor; ring?: THREE.Mesh }
 
-let terrain: THREE.Group | null = null;
-const ringGeometry = new THREE.RingGeometry(0.82, 1, 40).rotateX(-Math.PI / 2);
+const ringGeometry = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+/** Team-coloured ring under each champion, with a soft contact shadow. */
+const ringMaterial = (color: number) => new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, uniforms: { uColor: { value: new THREE.Color(color) } },
+  vertexShader: 'varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 uColor; varying vec2 vP; void main() {
+    float d = length(vP), ring = smoothstep(0.1, 0.0, abs(d - 0.86)) * 0.95 + smoothstep(0.5, 0.86, d) * step(d, 0.86) * 0.25, shade = smoothstep(0.8, 0.1, d) * 0.5;
+    gl_FragColor = vec4(uColor * ring, max(ring, shade));
+    #include <colorspace_fragment>
+  }`,
+});
 
 /** Runs one match on screen: input in, orders out, server messages to pictures. */
 export class GameView {
@@ -34,8 +43,8 @@ export class GameView {
   onMenu: () => void = () => {};
   private world: World;
   private scene: THREE.Scene;
-  private actors = new Map<number, Actor>();
-  private fading: { entity: Entity; actor: Actor }[] = [];
+  private bodies = new Map<number, Body>();
+  private fading: { entity: Entity; body: Body }[] = [];
   private effects = new Effects(); private aim = new Aim(); private fog = new Fog(); private overlay = new Overlay();
   private hud: Hud; private shop: Shop; private minimap: Minimap;
   private focus = { x: 0, y: 0 }; private zoom = 1; private shake = 0;
@@ -47,15 +56,14 @@ export class GameView {
   private raycaster = new THREE.Raycaster(); private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private root = h('div.game');
 
-  constructor(private stage: Stage, private connection: Connection, private welcome: WelcomeMessage, container: HTMLElement, portraits: Record<string, string>) {
+  constructor(private stage: Stage, private connection: Connection, private welcome: WelcomeMessage, container: HTMLElement, portraits: Record<string, Portraits>) {
     this.world = new World(welcome.you, welcome.team);
     this.world.onEvent = (e) => this.handleEvent(e);
-    this.world.onRemove = (e, died) => this.removeActor(e, died);
-    terrain ??= createTerrain(stage.detail);
+    this.world.onRemove = (e, died) => this.removeBody(e, died);
     this.scene = stage.createScene();
-    this.scene.add(terrain, this.fog.mesh, this.effects.group, this.aim.group);
+    this.scene.add(sharedTerrain(stage.detail), this.effects.group, this.aim.group);
 
-    const faces = Object.fromEntries(Object.entries(portraits).map(([id, src]) => [id, Object.assign(new Image(), { src })]));
+    const faces = Object.fromEntries(Object.entries(portraits).map(([id, { face }]) => [id, Object.assign(new Image(), { src: face })]));
     this.minimap = new Minimap(this.fog.canvas, faces);
     this.minimap.onPoint = (x, y, button, ping) => {
       if (ping) return this.connection.send({ t: 'ping', x, y });
@@ -83,7 +91,7 @@ export class GameView {
     this.world.apply(message);
     if (first && this.world.me) {
       this.focus = { x: this.world.me.x, y: this.world.me.y };
-      this.hud.announce('Hold the lane. Put out their Beacon.');
+      this.hud.announce('Break their Heart Crystal');
       if (this.world.now < 5) this.shop.toggle(true);
     }
   }
@@ -93,7 +101,8 @@ export class GameView {
     this.abort.abort();
     this.hud.dispose(); this.overlay.dispose(); this.root.remove();
     document.body.style.cursor = '';
-    this.fog.mesh.geometry.dispose();
+    this.fog.dispose();
+    for (const b of this.bodies.values()) b.actor?.dispose();
   }
 
   // ---------------------------------------------------------------- frame
@@ -103,9 +112,9 @@ export class GameView {
     this.lastFrame = at;
     this.stage.watchPerformance(dt);
     this.world.advance(dt);
-    animatedUniforms.uTime.value += dt;
+    shared.uTime.value += dt;
     this.updateCamera(dt);
-    this.updateActors(dt);
+    this.updateBodies(dt);
     this.updateAim();
     this.effects.update(this.world, dt);
     this.aim.update(dt);
@@ -136,71 +145,87 @@ export class GameView {
     const jolt = () => (Math.random() - 0.5) * this.shake * 0.35;
     // Narrow screens pull back so the player still sees a useful width of lane.
     const pull = this.zoom * Math.max(1, 1.25 / this.stage.camera.aspect), x = this.focus.x * SCALE + jolt(), z = this.focus.y * SCALE + jolt();
-    camera.position.set(x, 16.5 * pull, z + 10.8 * pull);
+    camera.position.set(x, 14.6 * pull, z + 9.6 * pull);
     camera.lookAt(x, 0, z + 0.4);
     camera.updateMatrixWorld();
     this.stage.followLight(x, z);
   }
 
-  private updateActors(dt: number) {
+  private updateBodies(dt: number) {
     const { time } = this.world;
     for (const e of this.world.entities.values()) {
-      const actor = this.actors.get(e.id) ?? this.createActor(e);
-      actor.model.root.position.set(e.x * SCALE, 0, e.y * SCALE);
-      animate(actor.model, actor.pose, e, time, dt);
-      if (actor.ring) { actor.ring.position.set(e.x * SCALE, 0.045, e.y * SCALE); actor.ring.visible = !(e.flags & 1); }
+      const body = this.bodies.get(e.id) ?? this.createBody(e), reach = 1500 * this.zoom * Math.max(1, 1.25 / this.stage.camera.aspect);
+      // Units well outside the view cost nothing. Buildings are culled by the renderer itself.
+      const near = Math.abs(e.x - this.focus.x) < reach * 1.5 && Math.abs(e.y - this.focus.y) < reach;
+      if (body.ring) body.ring.visible = near && !(e.flags & 1);
+      if (!near && body.actor) { body.root.visible = false; continue; }
+      body.root.visible = true;
+      // Wading: everyone sinks a little in the river.
+      const ground = Math.min(0, heightAt(e.x, e.y));
+      body.root.position.set(e.x * SCALE, ground, e.y * SCALE);
+      body.update(e, time, dt);
+      body.ring?.position.set(e.x * SCALE, 0.045, e.y * SCALE);
       this.showStatus(e);
     }
-    this.fading = this.fading.filter(({ entity, actor }) => {
-      animate(actor.model, actor.pose, entity, time, dt);
-      if (entity.kind === 'tower' || entity.kind === 'beacon' || time - entity.diedAt < 2.6) return true;
-      this.scene.remove(actor.model.root);
+    this.fading = this.fading.filter(({ entity, body }) => {
+      body.update(entity, time, dt);
+      if (time - entity.diedAt < 3.2) return true;
+      this.scene.remove(body.root); body.actor?.dispose();
       return false;
     });
   }
 
-  private createActor(e: Entity): Actor {
-    const model = e.kind === 'champion' ? createChampionModel(e.model) : createUnitModel(e.model, e.team);
-    const actor: Actor = { model, pose: { walkPhase: 0, heading: Math.PI / 2 - e.facing } };
-    if (e.kind === 'champion') {
-      const color = e.id === this.world.you ? 0x8df29a : TEAM_LIGHT[e.team];
-      actor.ring = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false }));
-      actor.ring.scale.setScalar(0.72); actor.ring.renderOrder = 2;
-      this.scene.add(actor.ring);
+  private createBody(e: Entity): Body {
+    let body: Body;
+    const look = CHAMPION_LOOKS[e.model] ?? UNIT_LOOKS[e.model];
+    if (look) {
+      const actor = new Actor(look, { team: e.team, facing: Math.PI / 2 - e.facing, solo: e.kind === 'champion' });
+      body = { root: actor.root, actor, update: (...args) => actor.update(...args) };
+    } else if (e.model === 'siege') {
+      const engine = createBallista(e.team);
+      body = { root: engine.root, update: engine.drive };
+    } else {
+      const building = e.kind === 'beacon' ? createHeart(e.team) : createTower(e.team);
+      body = { root: building.root, update: (_e, time) => building.animate(time) };
     }
-    this.scene.add(model.root);
-    this.actors.set(e.id, actor);
-    return actor;
+    if (e.kind === 'champion') {
+      const ring = body.ring = new THREE.Mesh(ringGeometry, ringMaterial(e.id === this.world.you ? 0x8dff7a : TEAM_LIGHT[e.team]));
+      ring.scale.setScalar(0.78); ring.renderOrder = 1;
+      this.scene.add(ring);
+    }
+    this.scene.add(body.root);
+    this.bodies.set(e.id, body);
+    return body;
   }
 
-  private removeActor(e: Entity, died: boolean) {
-    const actor = this.actors.get(e.id);
-    if (!actor) return;
-    this.actors.delete(e.id);
-    if (actor.ring) this.scene.remove(actor.ring);
-    if (!died) { this.scene.remove(actor.model.root); return; }
+  private removeBody(e: Entity, died: boolean) {
+    const body = this.bodies.get(e.id);
+    if (!body) return;
+    this.bodies.delete(e.id);
+    if (body.ring) this.scene.remove(body.ring);
+    if (!died) { this.scene.remove(body.root); body.actor?.dispose(); return; }
     e.diedAt = this.world.time;
-    if (e.kind === 'tower' || e.kind === 'beacon') {
-      this.scene.remove(actor.model.root);
-      const ruin = createUnitModel('rubble', e.team);
-      ruin.root.position.copy(actor.model.root.position);
-      if (e.kind === 'beacon') ruin.root.scale.setScalar(1.9);
-      this.scene.add(ruin.root);
-      for (let i = 0; i < 4; i++) this.effects.particles.burst(e.x * SCALE, 0.6 + i, e.y * SCALE, i % 2 ? 0xffd9a0 : 0xb9ad96, 30, 6, 0.6, 1.2);
-      this.shake = 1;
-      return;
+    if (e.kind !== 'tower' && e.kind !== 'beacon') { this.fading.push({ entity: e, body }); return; }
+    this.scene.remove(body.root);
+    const ruin = createRubble(e.kind === 'beacon' ? 2.1 : 1.35), p = this.effects.particles, x = e.x * SCALE, z = e.y * SCALE;
+    ruin.position.copy(body.root.position);
+    this.scene.add(ruin);
+    for (let i = 0; i < 5; i++) {
+      p.burst(x, 0.6 + i, z, 12, 5, { color: 0x8a8278, sprite: 'smoke', size: 2, life: 1.8, grow: 2, drag: 1.6, up: 0.5 });
+      p.burst(x, 0.6 + i, z, 14, 9, { color: TEAM_LIGHT[e.team], sprite: 'streak', size: 0.9, life: 0.8, gravity: 7, drag: 1 });
     }
-    this.fading.push({ entity: e, actor });
+    this.shake = 1;
   }
 
   /** Ambient particles for burning, hasted and marked units. */
   private showStatus(e: Entity) {
-    const p = this.effects.particles, x = e.x * SCALE, z = e.y * SCALE;
-    if (e.flags & 256 && Math.random() < 0.4) p.spawn(x + (Math.random() - 0.5) * 0.6, 0.4 + Math.random(), z + (Math.random() - 0.5) * 0.6, 0, 1.6, 0, 0xff7a2e, 0.28, 0.5);
-    if (e.flags & 512 && Math.random() < 0.15) p.spawn(x + (Math.random() - 0.5) * 0.8, 0.6 + Math.random() * 1.2, z + (Math.random() - 0.5) * 0.8, 0, 0.3, 0, 0xc7b0ff, 0.2, 0.5);
-    if (e.flags & 128 && e.path.length && Math.random() < 0.4) p.spawn(x, 0.3, z, 0, 0.4, 0, 0xfff0b0, 0.24, 0.35);
-    if (e.flags & 2 && Math.random() < 0.3) { const a = this.world.time * 7; p.spawn(x + Math.cos(a) * 0.5, 2.3, z + Math.sin(a) * 0.5, 0, 0, 0, 0xffe08a, 0.24, 0.35); }
-    if (e.flags & 32 && Math.random() < 0.5) { const a = Math.random() * 6.28; p.spawn(x + Math.cos(a) * 0.9, 0.1, z + Math.sin(a) * 0.9, 0, 2.6, 0, 0x9fe8ff, 0.22, 0.9); }
+    const p = this.effects.particles, x = e.x * SCALE, z = e.y * SCALE, near = () => (Math.random() - 0.5) * 0.7;
+    if (e.flags & 256 && Math.random() < 0.5) p.spawn(x + near(), 0.4 + Math.random(), z + near(), 0, 1.7, 0, { color: 0xff6a1e, size: 0.5, life: 0.5, grow: 0.3 });
+    if (e.flags & 512 && Math.random() < 0.18) p.spawn(x + near(), 0.6 + Math.random() * 1.2, z + near(), 0, 0.3, 0, { color: 0xc7a6ff, sprite: 'spark', size: 0.4, life: 0.5 });
+    if (e.flags & 128 && e.path.length && Math.random() < 0.5) p.spawn(x + near(), 0.3 + Math.random() * 0.8, z + near(), 0, 0.2, 0, { color: 0xffe9a8, sprite: 'streak', size: 0.5, life: 0.35 });
+    if (e.flags & 2 && Math.random() < 0.4) { const a = this.world.time * 7 + (Math.random() > 0.5 ? 3.14 : 0); p.spawn(x + Math.cos(a) * 0.5, 2.35, z + Math.sin(a) * 0.5, 0, 0, 0, { color: 0xffd95a, sprite: 'spark', size: 0.42, life: 0.3 }); }
+    if (e.flags & 32 && Math.random() < 0.6) { const a = Math.random() * 6.28; p.spawn(x + Math.cos(a) * 0.9, 0.1, z + Math.sin(a) * 0.9, 0, 2.6, 0, { color: 0x7fd4ff, sprite: 'streak', size: 0.5, life: 0.9 }); }
+    if (e.path.length && Math.random() < 0.12 && e.kind === 'champion') p.spawn(x + near() * 0.5, 0.08, z + near() * 0.5, 0, 0.3, 0, { color: 0x9a8a6c, sprite: 'smoke', size: 0.35, life: 0.6, grow: 2 });
   }
 
   // ---------------------------------------------------------------- events
@@ -213,14 +238,14 @@ export class GameView {
       case 'attack': { const e = world.entities.get(event.id); if (e?.kind === 'champion') play(e.range > 250 ? 'shoot' : 'swing', near(e.x, e.y)); break; }
       case 'cast': { const e = world.entities.get(event.id); if (e) play('cast', near(e.x, e.y)); break; }
       case 'fx': if (event.fx === 'blast') play('blast', near(event.x, event.y) * Math.min(1, event.r / 250)); break;
-      case 'gold': this.overlay.addText(`+${event.amount}`, event.x, event.y, 1.2, '#ffd75c', 17); play('gold'); break;
+      case 'gold': this.overlay.addText(`+${event.amount}`, event.x, event.y, 1.2, '#ffd75c', 20); play('gold'); break;
       case 'levelUp': if (event.id === world.you) play('level'); break;
       case 'kill': play(event.victim === world.you ? 'death' : 'kill', 0.8); break;
       case 'objective': play('tower'); break;
       case 'ping': this.minimap.ping(event.x, event.y, world.time); this.aim.showClick(event.x, event.y, false); play('ping'); break;
       case 'end': {
         play(event.winner === world.team ? 'win' : 'lose');
-        // Let the lighthouse fall before covering it with a results screen.
+        // Let the crystal shatter before covering it with a results screen.
         setTimeout(() => this.onFinish({ winner: event.winner, team: world.team, you: world.you, score: world.score, seconds: world.now }), 3200);
         break;
       }
@@ -240,7 +265,7 @@ export class GameView {
     let best: Entity | null = null, bestD = Infinity;
     for (const e of this.world.entities.values()) {
       if (e.flags & 1 || !filter(e)) continue;
-      const tall = e.kind === 'beacon' ? 4 : e.kind === 'tower' ? 2.6 : e.kind === 'champion' ? 1.9 : 1;
+      const tall = barHeight(e) * 0.85;
       const foot = this.overlay.project(this.stage.camera, e.x * SCALE, 0, e.y * SCALE), top = this.overlay.project(this.stage.camera, e.x * SCALE, tall, e.y * SCALE);
       if (!foot.visible) continue;
       const height = Math.max(12, foot.y - top.y), t = Math.min(1, Math.max(0, (foot.y - this.pointer.y) / height));
@@ -253,8 +278,10 @@ export class GameView {
   private isEnemy = (e: Entity) => e.team !== this.world.team && !(e.flags & 64);
 
   private updateAim() {
-    this.hovered = this.pick(this.isEnemy);
-    this.aim.showHover(this.hovered, true);
+    const hovered = this.pick(this.isEnemy);
+    if (hovered !== this.hovered && this.hovered) this.bodies.get(this.hovered.id)?.actor?.setOutline(null);
+    if (hovered) this.bodies.get(hovered.id)?.actor?.setOutline(0xff3b2e);
+    this.hovered = hovered;
     document.body.style.cursor = this.attackMoveArmed || this.hovered ? 'crosshair' : '';
     const { me } = this.world;
     if (me && this.aiming !== null) this.aim.showAbility(this.abilityAt(this.aiming), me, this.toGround(this.pointer.x, this.pointer.y));

@@ -1,7 +1,8 @@
-# LMAO: Lighthouses, Minions And Others
+# LMAO: Legends, Minions And Others
 
-A free 3v3 MOBA that runs entirely in the browser. Two lighthouse towns fight over the Causeway, a
-drowned road between them. The world, champions, items, map, art and sound are all original.
+A free 3v3 MOBA that runs entirely in the browser. Two strongholds fight over the
+Vale: one paved lane, a river, and a forest full of golems. The champions, items, map and sound are our own. The
+art is adapted from openly licensed models and textures, credited in [CREDITS.md](CREDITS.md).
 
 ## Run it
 
@@ -24,14 +25,18 @@ Open http://localhost:5173. Development uses an embedded Postgres in `.data/`, s
 ```
 game/       The rules. Pure TypeScript: no browser, no network, no database.
   champions/  One file per champion: stats, abilities, tooltips, bot hints
-  items.ts    Every item
+  items.ts    Every item: price, parts, stats and special effect
   config.ts   Gold, waves, respawn times and other global knobs
-  map.ts      Land, reeds, towers, camps
+  map.ts      Land, brush, towers, camps
   sim/        Movement, combat, casting, fog of war, replication
   ai/         Minions, monsters, bots
   protocol.ts Every message that crosses the network
 server/     Accounts, matchmaking, private rooms, live matches
-client/     Rendering (Three.js), interface, input, sound
+client/
+  render/     Three.js: map, characters, effects. `looks.ts` says how each unit is posed and armed
+  ui/         HUD, shop, menu, tooltips
+  public/     Finished art: models, textures, icons, interface frames
+scripts/art/  Turns source art into everything in client/public
 ```
 
 ## Change a champion
@@ -40,12 +45,12 @@ Open its file in `game/champions/`. Numbers in `values` are per rank and appear 
 
 ```ts
 {
-  name: 'Barbed Cast',
-  description: 'Throw a barb at the first enemy hit for {damage} (+80% attack) physical damage...',
+  name: 'Hexed Spike',
+  description: 'Throw a spike at the first enemy hit for {damage} (+80% attack) physical damage...',
   values: { damage: [50, 85, 120, 155, 190] },
   targeting: 'direction', range: 880, size: 55, cooldown: [12, 11, 10, 9, 8], cost: [50], windup: 0.2, ai: 'damage',
   cast({ sim, caster, dx, dy, value }) {
-    sim.missile({ look: 'spear', source: caster, dx, dy, range: 880, speed: 1500, radius: 55, color: EEL,
+    sim.missile({ look: 'spear', source: caster, dx, dy, range: 880, speed: 1500, radius: 55, color: SHADE,
       onHit: (u) => sim.damage(caster, u, value('damage') + caster.stats.attack * 0.8, 'physical') });
   },
 }
@@ -54,8 +59,32 @@ Open its file in `game/champions/`. Numbers in `values` are per rank and appear 
 Building blocks available to abilities: `sim.damage`, `heal`, `buff` (stats, slow, stun, root, silence, shield),
 `missile`, `zone`, `dash`, `knockback`, `teleport`, `after`, `enemiesIn`, `alliesIn`, `enemiesInCone`, `fx`.
 
-To add a champion: copy a file, list it in `champions/index.ts`, give it a body in
-`client/render/models/champions.ts` and icons in `client/ui/icons.ts`. Bots, the shop, aiming and networking need nothing.
+## Add a champion
+
+1. Copy a file in `game/champions/` and list it in `champions/index.ts`. Bots, aiming, tooltips, the shop and
+   networking need nothing else.
+2. Add its source model to `scripts/art/cast.ts`. The rigging script fits any humanoid to one shared skeleton, so all
+   36 animations work on it straight away. Run `npm run art -- <sources> <name>`.
+3. In `client/render/looks.ts`, name the model, what it holds and which clip each ability plays. Add the model to the
+   list in `client/render/assets.ts`.
+4. Pick five ability symbols in `scripts/art/icons.ts` and run `npx tsx scripts/art/icons.ts <sources> <name>.0 ...`.
+
+## Add an item
+
+Add one entry to `game/items.ts`. `cost` is the full price and `from` lists its parts:
+
+```ts
+{ id: 'emberhelm', name: 'Helm of the Legion', tier: 'legendary', cost: 2800, from: ['wingedHelm', 'kindlestone'],
+  stats: { maxHp: 450, armor: 40, haste: 10 }, effect: { name: 'Immolate', description: 'Burn enemies...', onTick(sim, self) { ... } } },
+```
+
+The build tree, prices with owned parts taken off, tooltips and bots follow from that. Its icon is one line in
+`scripts/art/icons.ts`.
+
+## Art sources
+
+The art scripts read a folder of downloaded originals that is not in the repository (it is large). `CREDITS.md` links to
+every one. After changing which models are used, run `scripts/art/credits.ts` to refresh the credits.
 
 ## How the netcode works
 

@@ -5,8 +5,8 @@ import type { Sim } from '../sim/sim';
 import { Champion, type Unit } from '../sim/unit';
 import { createMonster, type MonsterType } from '../sim/units';
 
-const FIRST_SPAWN: Record<MonsterType, number> = { mudback: 45, bellwether: 180 };
-const RESPAWN: Record<MonsterType, number> = { mudback: 75, bellwether: 210 };
+const FIRST_SPAWN: Record<MonsterType, number> = { golem: 45, ogre: 180 };
+const RESPAWN: Record<MonsterType, number> = { golem: 75, ogre: 210 };
 const LEASH = 650;
 
 export interface Camp { type: MonsterType; home: Vec; unit: Unit | null; spawnAt: number }
@@ -28,7 +28,7 @@ function spawn(sim: Sim, camp: Camp) {
   unit.x = camp.home.x; unit.y = camp.home.y;
   unit.facing = camp.home.y < 2200 ? Math.PI / 2 : -Math.PI / 2;
   camp.unit = sim.add(unit);
-  if (camp.type === 'bellwether') sim.announce('The Bellwether has surfaced on the north path');
+  if (camp.type === 'ogre') sim.announce('The Cinder Ogre has woken in the northern river');
 }
 
 /** Monsters only fight back, and go home (healing up) when led too far away. */
@@ -46,11 +46,11 @@ function updateMonster(sim: Sim, camp: Camp, m: Unit) {
 function grantReward(sim: Sim, type: MonsterType, monster: Unit) {
   const [slayer] = [...monster.hurtBy].filter(([u]) => u instanceof Champion).sort((a, b) => b[1] - a[1]).map(([u]) => u as Champion);
   if (!slayer) return;
-  if (type === 'mudback') { sim.heal(slayer, slayer, 60 + slayer.stats.maxHp * 0.08); slayer.mana = Math.min(slayer.stats.maxMana, slayer.mana + 60); return; }
-  sim.emit({ k: 'objective', what: 'bellwether', team: slayer.team }, { all: true });
-  sim.announce(`${TEAM_NAMES[slayer.team]} answers the Bellwether`);
+  if (type === 'golem') { sim.heal(slayer, slayer, 60 + slayer.stats.maxHp * 0.08); slayer.mana = Math.min(slayer.stats.maxMana, slayer.mana + 60); return; }
+  sim.emit({ k: 'objective', what: 'ogre', team: slayer.team }, { all: true });
+  sim.announce(`${TEAM_NAMES[slayer.team]} has slain the Cinder Ogre`);
   for (const c of sim.champions) if (c.team === slayer.team) {
     c.gold += 100;
-    if (!c.dead) sim.buff(slayer, c, { id: 'bellwether', duration: 120, stats: { attack: 20 + c.level * 2, power: 30 + c.level * 4, hpRegen: 6, bonusMoveSpeed: 0.05 } });
+    if (!c.dead) sim.buff(slayer, c, { id: 'ogre', duration: 120, stats: { attack: 20 + c.level * 2, power: 30 + c.level * 4, hpRegen: 6, bonusMoveSpeed: 0.05 } });
   }
 }

@@ -1,6 +1,6 @@
 import type { ChampionDef } from '../champions/types';
 import { MAX_LEVEL, xpToNext, INVENTORY_SLOTS } from '../config';
-import { ITEMS } from '../items';
+import { effectsOf, ITEMS, type ItemEffect } from '../items';
 import type { Team } from '../map';
 import type { Vec } from '../math';
 import type { CastSlot, UnitKind } from '../protocol';
@@ -82,6 +82,7 @@ export class Unit {
     const total: Stats = { ...this.base };
     this.addGrowth(total);
     for (const b of this.buffs) if (b.stats) addStats(total, b.stats);
+    total.power *= 1 + total.powerAmp;
     this.stats = total;
     // Gaining maximum health also grants that health; losing it only trims the excess.
     if (total.maxHp > before) this.hp += total.maxHp - before;
@@ -117,6 +118,8 @@ export class Champion extends Unit {
   readyAt = [0, 0, 0, 0, 0, 0];
   cooldowns = [0, 0, 0, 0, 0, 0];
   items: (string | null)[] = Array(INVENTORY_SLOTS).fill(null);
+  /** Special effects granted by carried items; kept in step by `refreshStats`. */
+  effects!: ItemEffect[];
   kills = 0; deaths = 0; assists = 0; lastHits = 0; streak = 0;
   respawnAt = 0; recallEnd = 0;
   /** Scratch space for passives: counters, timers and the like. */
@@ -135,6 +138,7 @@ export class Champion extends Unit {
     addStats(total, this.def.growth, this.level - 1);
     // The base class constructor may run before our fields exist.
     for (const id of this.items ?? []) if (id) addStats(total, ITEMS[id].stats);
+    this.effects = effectsOf(this.items ?? []);
   }
 
   /** Returns how many levels were gained. */

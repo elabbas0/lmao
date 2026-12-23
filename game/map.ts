@@ -1,8 +1,8 @@
 import { distToSegment, type Vec } from './math';
 
 /**
- * The Causeway: one lane between two lighthouse towns, with marsh paths north
- * and south of it. Only the west half is authored; `mirror` produces the east.
+ * The Vale: one paved lane between two strongholds, jungle paths on either side and a river
+ * across the middle. Only the west half is authored; `mirror` produces the east.
  */
 export type Team = 0 | 1 | 2;
 export const TIDE: Team = 0;
@@ -13,7 +13,7 @@ export const enemyOf = (team: Team): Team => (team === TIDE ? EMBER : TIDE);
 
 export const MAP = { width: 10000, height: 4400, laneY: 2200 };
 
-/** Land is a union of thick line segments. Everything else is water. */
+/** Land is a union of thick line segments. Everything else is cliff and forest. */
 interface Capsule { a: Vec; b: Vec; r: number }
 interface Rock { x: number; y: number; r: number }
 interface Rect { x: number; y: number; w: number; h: number }
@@ -22,7 +22,7 @@ const mirrorX = (v: Vec): Vec => ({ x: MAP.width - v.x, y: v.y });
 const flipY = (v: Vec): Vec => ({ x: v.x, y: MAP.height - v.y });
 
 const westLand: Capsule[] = [
-  { a: { x: 820, y: 2200 }, b: { x: 1050, y: 2200 }, r: 830 },          // town
+  { a: { x: 820, y: 2200 }, b: { x: 1050, y: 2200 }, r: 830 },          // stronghold
   { a: { x: 900, y: 2200 }, b: { x: 5000, y: 2200 }, r: 500 },          // lane
 ];
 /** Authored for the north side, then flipped to the south. */
@@ -52,7 +52,7 @@ const quarterReeds: Rect[] = [
   { x: 2960, y: 1330, w: 190, h: 260 },
   { x: 4560, y: 560, w: 300, h: 170 },
 ];
-/** Tall reeds: units inside can only be seen by enemies standing in the same patch. */
+/** Tall brush: units inside can only be seen by enemies standing in the same patch. */
 export const REEDS: Rect[] = quarterReeds.flatMap((r) => {
   const south = { ...r, y: MAP.height - r.y - r.h };
   const east = (q: Rect) => ({ ...q, x: MAP.width - q.x - q.w });
@@ -74,7 +74,7 @@ export const fountain = (team: Team) => forTeam(team, { x: 420, y: 2200 });
 export const minionSpawn = (team: Team) => forTeam(team, { x: 1650, y: 2200 });
 export const spawnPoint = (team: Team, slot: number) => forTeam(team, { x: 470, y: 2040 + (slot % 3) * 160 });
 
-/** Ordered from the front line back to the beacon: each falls only after the one before it. */
+/** Ordered from the front line back to the heart crystal: each falls only after the one before it. */
 export const structures = (team: Team) => [
   { kind: 'tower' as const, ...forTeam(team, { x: 3850, y: 2010 }) },
   { kind: 'tower' as const, ...forTeam(team, { x: 2450, y: 2390 }) },
@@ -82,14 +82,14 @@ export const structures = (team: Team) => [
 ];
 
 export const CAMPS = [
-  { type: 'mudback' as const, x: 3550, y: 780 },
-  { type: 'mudback' as const, x: 6450, y: 780 },
-  { type: 'mudback' as const, x: 3550, y: 3620 },
-  { type: 'mudback' as const, x: 6450, y: 3620 },
-  { type: 'bellwether' as const, x: 5000, y: 660 },
+  { type: 'golem' as const, x: 3550, y: 780 },
+  { type: 'golem' as const, x: 6450, y: 780 },
+  { type: 'golem' as const, x: 3550, y: 3620 },
+  { type: 'golem' as const, x: 6450, y: 3620 },
+  { type: 'ogre' as const, x: 5000, y: 660 },
 ];
 
-/** Signed distance to the shoreline: positive on land, negative over water. */
+/** Signed distance to the forest wall: positive on open ground, negative inside it. */
 export function landDistance(p: Vec) {
   let best = -Infinity;
   for (const c of LAND) best = Math.max(best, c.r - distToSegment(p, c.a, c.b));

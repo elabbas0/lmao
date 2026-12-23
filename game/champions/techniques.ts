@@ -3,8 +3,8 @@ import type { AbilityDef } from './types';
 /** The two techniques every champion carries, on D and F. */
 export const TECHNIQUES: [AbilityDef, AbilityDef] = [
   {
-    name: 'Skip',
-    description: 'Instantly hop a short distance, even across water.',
+    name: 'Blink',
+    description: 'Instantly hop a short distance, even through walls.',
     values: {}, targeting: 'point', range: 400, cooldown: [210], cost: [0], windup: 0, instant: true, ai: 'escape',
     cast({ sim, caster, x, y }) {
       sim.fx('blink', caster, 80, 0.4, 0xffe9a8);

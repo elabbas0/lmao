@@ -1,14 +1,14 @@
 import { dist } from '../math';
 import type { ChampionDef } from './types';
 
-const FLAME = 0xffb347, OIL = 0x5b4a7a;
+const FLAME = 0xffa53d, OIL = 0x5b4a7a;
 
 export const wick: ChampionDef = {
-  id: 'wick', name: 'Wick', title: 'the Runaway Lamplighter', role: 'Marksman', difficulty: 2, color: FLAME,
-  blurb: 'Fired from the lamp crew for "enthusiasm". Kept the flares.',
+  id: 'wick', name: 'Wick', title: 'the Ember Warden', role: 'Marksman', difficulty: 2, color: FLAME,
+  blurb: 'Guards the wood from fire. Uses fire to do it. Has stopped explaining.',
   stats: { maxHp: 560, maxMana: 300, hpRegen: 0.9, manaRegen: 1.7, attack: 59, armor: 24, ward: 29, attackSpeed: 0.66, moveSpeed: 330, range: 560 },
   growth: { maxHp: 94, maxMana: 36, hpRegen: 0.11, manaRegen: 0.13, attack: 3.1, armor: 4.2, ward: 1.2, bonusAttackSpeed: 0.032 },
-  build: ['gutter', 'boots', 'twine', 'signal', 'winch', 'waders', 'harpoon', 'hook'],
+  build: ['squireBlade', 'redVial', 'boots', 'worldsplitter', 'swiftBoots', 'galewind', 'crimsonThirst', 'kingsbane', 'nightedge'],
   maxOrder: [0, 2, 1],
   passive: {
     name: 'Short Fuse',
@@ -23,8 +23,8 @@ export const wick: ChampionDef = {
   },
   abilities: [
     {
-      name: 'Flare Shot',
-      description: 'Fire a flare that pierces everything for {damage} (+95% attack) physical damage, losing 12% per target. Sets spilled oil alight.',
+      name: 'Firebolt',
+      description: 'Loose a burning bolt that pierces everything for {damage} (+95% attack) physical damage, losing 12% per target. Sets pitch alight.',
       values: { damage: [40, 70, 100, 130, 160] },
       targeting: 'direction', range: 1050, size: 55, cooldown: [9, 8.5, 8, 7.5, 7], cost: [45, 50, 55, 60, 65], windup: 0.25, ai: 'damage',
       cast({ sim, caster, dx, dy, value }) {
@@ -39,8 +39,8 @@ export const wick: ChampionDef = {
       },
     },
     {
-      name: 'Lamp Oil',
-      description: 'Spill oil for 4 seconds, slowing enemies by {slow}%. If a flare passes through, it burns for {damage} (+30% power) magic damage every half second.',
+      name: 'Pitch Pot',
+      description: 'Spill pitch for 4 seconds, slowing enemies by {slow}%. If a Firebolt passes through, it burns for {damage} (+30% power) magic damage every half second.',
       values: { slow: [25, 30, 35, 40, 45], damage: [25, 38, 51, 64, 77] },
       targeting: 'point', range: 750, size: 220, cooldown: [16, 15, 14, 13, 12], cost: [55], windup: 0.2, ai: 'damage',
       cast({ sim, caster, x, y, value }) {
@@ -60,8 +60,8 @@ export const wick: ChampionDef = {
       },
     },
     {
-      name: 'Skid',
-      description: 'Slide a short way and gain {speed}% attack speed for 4 seconds.',
+      name: 'Quickstep',
+      description: 'Dart a short way and gain {speed}% attack speed for 4 seconds.',
       values: { speed: [25, 32, 39, 46, 53] },
       targeting: 'direction', range: 330, cooldown: [18, 16.5, 15, 13.5, 12], cost: [40], windup: 0, instant: true, ai: 'escape',
       cast({ sim, caster, x, y, dx, dy, value }) {
@@ -72,8 +72,8 @@ export const wick: ChampionDef = {
       },
     },
     {
-      name: 'Distress Rocket',
-      description: 'Launch a rocket the length of the Causeway. It bursts on the first champion for {damage} (+110% attack) physical damage, plus up to half again the farther it flew.',
+      name: 'Phoenix Bolt',
+      description: 'Loose a phoenix across the whole map. It bursts on the first champion for {damage} (+110% attack) physical damage, plus up to half again the farther it flies.',
       values: { damage: [200, 325, 450] },
       targeting: 'direction', range: 5000, size: 90, cooldown: [90, 75, 60], cost: [100], windup: 0.6, ai: 'burst',
       cast({ sim, caster, dx, dy, value }) {

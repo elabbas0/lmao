@@ -1,5 +1,4 @@
 import { mitigation, WAVES } from '../config';
-import { ITEMS } from '../items';
 import { dist } from '../math';
 import { rewardKill } from './economy';
 import type { Sim } from './sim';
@@ -19,7 +18,7 @@ export function dealDamage(sim: Sim, source: Unit, target: Unit, raw: number, ty
   if (target.dead || target.invulnerable || raw <= 0) return 0;
   let amount = raw;
   if (type === 'physical') amount *= mitigation(target.stats.armor - Math.min(source.stats.pierce, Math.max(0, target.stats.armor)));
-  if (type === 'magic') amount *= mitigation(target.stats.ward);
+  if (type === 'magic') amount *= mitigation(target.stats.ward - Math.min(source.stats.sunder, Math.max(0, target.stats.ward)));
 
   rememberHit(sim, source, target);
   const toHealth = absorbWithShields(sim, target, amount);
@@ -29,16 +28,20 @@ export function dealDamage(sim: Sim, source: Unit, target: Unit, raw: number, ty
 
   if (source instanceof Champion && !source.dead) {
     if (options.attack && source.stats.lifesteal && !target.isStructure) sim.heal(source, source, amount * source.stats.lifesteal);
-    if (!options.attack && !options.quiet) source.def.passive.onAbilityDamage?.(sim, source, target);
+    if (!options.attack && !options.quiet) {
+      source.def.passive.onAbilityDamage?.(sim, source, target);
+      for (const e of source.effects) e.onAbilityDamage?.(sim, source, target);
+    }
   }
-  if (target.hp <= 0) kill(sim, source, target);
+  if (target instanceof Champion && target.hp > 0) for (const e of target.effects) e.onHurt?.(sim, target, source, !!options.attack);
+  if (target.hp <= 0 && !target.dead) kill(sim, source, target);
   return amount;
 }
 
 /** Called when a basic attack connects. */
 export function landAttack(sim: Sim, source: Unit, target: Unit, crit: boolean) {
   if (target.dead) return;
-  let damage = source.stats.attack * (crit ? 1.75 : 1);
+  let damage = source.stats.attack * (crit ? 1.75 + source.stats.critDamage : 1);
   if (source.kind === 'tower' && target instanceof Champion) {
     // Each consecutive shot on a champion hurts more, so diving has a time limit.
     const heat = Math.min(5, (source.buff('heat')?.stacks ?? -1) + 1);
@@ -50,10 +53,7 @@ export function landAttack(sim: Sim, source: Unit, target: Unit, crit: boolean) 
   if (source.kind === 'minion' && target.isStructure) damage *= 0.8 + (sim.now / 60) * WAVES.siegePerMinute;
   sim.damage(source, target, damage, 'physical', { attack: true, crit });
   if (source instanceof Champion && !source.dead) {
-    for (const id of source.items) {
-      const bonus = id && ITEMS[id].onHitMagic;
-      if (bonus && !target.isStructure) sim.damage(source, target, bonus, 'magic', { quiet: true });
-    }
+    if (!target.isStructure) for (const e of source.effects) e.onAttack?.(sim, source, target, damage);
     source.def.passive.onAttack?.(sim, source, target);
   }
 }

@@ -55,6 +55,7 @@ export function tryCast(sim: Sim, c: Champion, slot: CastSlot, x: number, y: num
     if (target?.dead) return;
     def.cast(context);
     c.def.passive.onCast?.(sim, c);
+    for (const e of c.effects) e.onCast?.(sim, c);
   };
   if (def.targeting !== 'self') c.facing = Math.atan2(dir.y, dir.x);
   sim.emit({ k: 'cast', id: c.id, slot, windup: def.windup, dx: dir.x, dy: dir.y }, { at: { x: c.x, y: c.y } });
@@ -83,5 +84,8 @@ const passiveClock = new WeakMap<Sim, number>();
 export function updateAbilities(sim: Sim) {
   if (sim.now < (passiveClock.get(sim) ?? 0)) return;
   passiveClock.set(sim, sim.now + 0.25);
-  for (const c of sim.champions) if (!c.dead) c.def.passive.onTick?.(sim, c);
+  for (const c of sim.champions) if (!c.dead) {
+    c.def.passive.onTick?.(sim, c);
+    for (const e of c.effects) e.onTick?.(sim, c);
+  }
 }
